@@ -15,10 +15,11 @@
 # PostgreSQL: pass -C to test the custom format (pg_restore + .post-restore.sql,
 # and the .toc on TimescaleDB). Exits 1 if any check fails.
 SRC=$1; shift
-RST=${SRC}_rst; OUT=/tmp/zbxbkp-test/$SRC; DUMP=${DUMP:-/tmp/zabbix-dump}
-TSDIR=/zbx-lab/timescaledb               # written by pg-lab.sh
 fail=0; custom=no
 for a in "$@"; do [ "$a" == "-C" ] && custom=yes; done
+RST=${SRC}_rst; DUMP=${DUMP:-/tmp/zabbix-dump}
+OUT=/tmp/zbxbkp-test/$SRC$([ $custom == yes ] && echo -custom)
+TSDIR=/zbx-lab/timescaledb               # written by pg-lab.sh
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 if command -v mysql >/dev/null; then

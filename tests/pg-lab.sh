@@ -14,11 +14,12 @@
 #   sudo SEED=no ./pg-lab.sh             # schema only, no runtime data
 #   sudo RESET="74 80ts" ./pg-lab.sh     # drop and rebuild zabbix74 and zabbix80ts
 #   sudo VERS="70 80" TSVERS= ./pg-lab.sh  # only these versions, no TimescaleDB
+#   sudo VERS= TSVERS=80 ./pg-lab.sh     # only zabbix80ts
 #
 # The image is a plain PostgreSQL with the timescaledb extension available: it
 # is only created in the *ts databases.
 set -euo pipefail
-VERS="${VERS:-50 60 64 70 74 80}"
+VERS="${VERS-50 60 64 70 74 80}"           # empty: TimescaleDB databases only
 TSVERS="${TSVERS-70 80}"                  # versions also created with TimescaleDB
 SEED="${SEED:-yes}"; RESET="${RESET:-}"
 NET="${NET:-zbxlab}"                      # podman network (created if missing)

@@ -94,7 +94,7 @@ done
 ```
 
 Each run ends with `RESULT <db>: PASS` or `FAIL` (exit code 1); dumps and logs are kept in
-`/tmp/zbxbkp-test/<db>/` inside the container. Extra arguments are passed on to `zabbix-dump`
+`/tmp/zbxbkp-test/<db>/` (`<db>-custom/` with `-C`) inside the container. Extra arguments are passed on to `zabbix-dump`
 (e.g. `-N`, `-C`). With `-T` the PROBLEM check is expected to fail, since the reset is skipped.
 
 The PostgreSQL restore runs with `ON_ERROR_STOP`, so the test drops the empty `public` schema of
