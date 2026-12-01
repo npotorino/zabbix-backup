@@ -1,0 +1,88 @@
+name: Backup/restore tests
+
+# Dump + restore round trip on every supported Zabbix version, using the labs
+# in tests/ (see TESTING.md): one job per engine/database, run in parallel.
+on:
+  pull_request:
+    branches: [ "master" ]
+    paths:
+      - zabbix-dump
+      - tests/**
+      - .github/workflows/restore-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mysql:
+    name: MySQL / Zabbix ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [ "50", "60", "64", "70", "74", "80" ]
+    env:
+      DB: zabbix${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create lab database
+        run: sudo VERS=${{ matrix.version }} SECRETS="$RUNNER_TEMP/secrets" tests/mysql-lab.sh
+
+      - name: Dump and restore
+        run: |
+          sudo podman cp zabbix-dump zbx-mysql:/tmp/zabbix-dump
+          sudo podman cp tests/check-restore.sh zbx-mysql:/tmp/check-restore.sh
+          sudo podman exec zbx-mysql bash /tmp/check-restore.sh "$DB"
+
+      - name: Collect dumps and logs
+        if: failure()
+        run: sudo podman cp zbx-mysql:/tmp/zbxbkp-test "$RUNNER_TEMP/zbxbkp-test" && sudo chmod -R a+rX "$RUNNER_TEMP/zbxbkp-test"
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: mysql-${{ env.DB }}
+          path: ${{ runner.temp }}/zbxbkp-test
+
+  postgresql:
+    name: PostgreSQL / Zabbix ${{ matrix.db }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [ "50", "60", "64", "70", "74", "80", "70ts", "80ts" ]
+    env:
+      DB: zabbix${{ matrix.db }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create lab database
+        id: lab
+        run: |
+          d=${{ matrix.db }}
+          if [ "${d%ts}" != "$d" ]; then vers=""; tsvers=${d%ts}; else vers=$d; tsvers=""; fi
+          sudo VERS="$vers" TSVERS="$tsvers" SECRETS="$RUNNER_TEMP/secrets" tests/pg-lab.sh
+
+      - name: Dump and restore (plain format)
+        run: |
+          sudo podman cp zabbix-dump zbx-pgtest:/tmp/zabbix-dump
+          sudo podman cp tests/check-restore.sh zbx-pgtest:/tmp/check-restore.sh
+          sudo podman exec zbx-pgtest bash /tmp/check-restore.sh "$DB"
+
+      - name: Dump and restore (custom format)
+        if: ${{ !cancelled() && steps.lab.outcome == 'success' }}
+        run: sudo podman exec zbx-pgtest bash /tmp/check-restore.sh "$DB" -C
+
+      - name: Collect dumps and logs
+        if: failure()
+        run: sudo podman cp zbx-pgtest:/tmp/zbxbkp-test "$RUNNER_TEMP/zbxbkp-test" && sudo chmod -R a+rX "$RUNNER_TEMP/zbxbkp-test"
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: postgresql-${{ env.DB }}
+          path: ${{ runner.temp }}/zbxbkp-test

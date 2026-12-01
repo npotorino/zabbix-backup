@@ -3,7 +3,7 @@
 [![CI](https://github.com/npotorino/zabbix-backup/actions/workflows/main.yml/badge.svg)](https://github.com/npotorino/zabbix-backup/actions/workflows/main.yml)
 
 `zabbix-dump` is a single Bash script that backs up a [Zabbix](http://www.zabbix.com/) MySQL or
-PostgreSQL database, covering every Zabbix version from 1.3.1 up to 7.4.
+PostgreSQL database, covering every Zabbix version from 1.3.1 up to 8.0.
 
 Instead of dumping the whole database (which for a busy Zabbix instance can mean gigabytes of
 history/trends data), it dumps a **configuration-only** backup: small "configuration" tables
@@ -138,7 +138,8 @@ last 7 generations:
 > re-validating foreign keys that a plain, single-pass SQL restore may check as part of applying
 > post-data constraints.
 
-> **Note on trigger state:** `triggers.value` (0 = OK, 1 = PROBLEM) is configuration data, so it
+> **Note on trigger state:** `triggers.value` (0 = OK, 1 = PROBLEM; `trigger_rtdata.value` since
+> Zabbix 8.0) is backed up with the configuration, so it
 > *is* restored — but since `problem`/`events` data isn't, a trigger that was in the PROBLEM state
 > at backup time comes back with no matching row in `problem` to justify it, and `zabbix-server`
 > treats that value as "no change" on startup, so it may never re-fire a notification for a
@@ -146,7 +147,10 @@ last 7 generations:
 > ```sql
 > UPDATE triggers SET value = 0, lastchange = 0, error = '' WHERE value = 1;
 > ```
-> to the dump, so it takes effect as part of a normal restore (`mysql < dump.sql` /
+> to the dump (on Zabbix 8.0+ the statement targets `trigger_rtdata` instead of `triggers`; on
+> PostgreSQL it is prefixed with `SET search_path TO "<schema>";`, because `pg_dump` empties the
+> search path and the `changelog_*` trigger functions fired by the update would otherwise fail),
+> so it takes effect as part of a normal restore (`mysql < dump.sql` /
 > `psql < dump.sql`) with no extra step required. Two caveats:
 > - This only works when the dump is restored as plain SQL. A PostgreSQL custom-format dump
 >   (`-C`) is a binary archive restored with `pg_restore`, which can't have SQL appended to it —
@@ -163,6 +167,7 @@ last 7 generations:
 >    WHERE value = 1
 >      AND triggerid NOT IN (SELECT objectid FROM problem WHERE r_eventid IS NULL);
 >   ```
+>   (on Zabbix 8.0+ run it against `trigger_rtdata` instead of `triggers`).
 
 #### MySQL
 
@@ -287,8 +292,8 @@ pg_restore --use-list=zabbix_cfg_localhost_20200730-1810_db-psql-5.0.1.sql.toc \
 - The full table list is generated with the included [`get-table-list.pl`](get-table-list.pl)
   helper, which walks tagged Zabbix releases to find every table's version range. New releases
   still need a human pass to flag any new/changed table as `SCHEMAONLY` where appropriate.
-- See [`TESTING.md`](TESTING.md) for instructions to spin up disposable MySQL/PostgreSQL Zabbix
-  containers for manual backup/restore testing.
+- See [`TESTING.md`](TESTING.md) for the MySQL/PostgreSQL labs ([`tests/`](tests/)) that check a
+  backup/restore round trip on every supported Zabbix version, TimescaleDB included.
 - Pull requests are checked by [ShellCheck](https://www.shellcheck.net/) via GitHub Actions
   (see [`.github/workflows/main.yml`](.github/workflows/main.yml)).
 
@@ -297,6 +302,16 @@ pg_restore --use-list=zabbix_cfg_localhost_20200730-1810_db-psql-5.0.1.sql.toc \
 Released under the [MIT License](LICENSE.txt).
 
 ## Version history
+
+**0.9.15 (2026-12-01)**
+- ENH: Support for Zabbix 8.0 (new data tables `history_json`, `cep_window`, `cep_window_event`,
+  `dpop_jti_cache` are schema-only)
+- FIX: trigger PROBLEM state reset targets `trigger_rtdata` on Zabbix 8.0+
+- FIX: trigger PROBLEM state reset failed on PostgreSQL (empty `search_path` in the dump)
+- FIX: exclude `task_data`/`task_result` data (FK to schema-only `task` broke the restore on 6.4+)
+- FIX: last table of the list (`widget_field`) was ignored because of a missing trailing newline
+- FIX: use `command -v` instead of `which` to find the client binaries (missing on slim images)
+- FIX: MySQL: dump triggers after the data, so Zabbix 6.4+'s `changelog_*` triggers don't fire on every restored row
 
 **0.9.14 (2026-09-16)**
 - ENH: Support for Zabbix 7.4
