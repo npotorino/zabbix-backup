@@ -1,123 +1,6 @@
-# create test env
+# Testing
 
-## mysql
-
-```bash
-docker network create zabbix-net
-
-docker run --name mysql-server-test -t \
-    -p 3306:3306 \
-    -e MYSQL_DATABASE="zabbix" \
-    -e MYSQL_USER="zabbix" \
-    -e MYSQL_PASSWORD="zabbix_pwd" \
-    -e MYSQL_ROOT_HOST="%" \
-    -e MYSQL_ROOT_PASSWORD="root_pwd" \
-    --network=zabbix-net \
-    -v mysql-data22:/var/lib/mysql \
-    --restart unless-stopped \
-    --cap-add=sys_nice \
-    -d mariadb \
-    --character-set-server=utf8 \
-    --collation-server=utf8_bin \
-    --default-authentication-plugin=mysql_native_password \
-    --disable-log-bin
-
-docker run --name zabbix-server-mysql -t \
-    -e DB_SERVER_HOST="mysql-server-test" \
-    -e MYSQL_DATABASE="zabbix" \
-    -e MYSQL_USER="zabbix" \
-    -e MYSQL_PASSWORD="zabbix_pwd" \
-    -e MYSQL_ROOT_PASSWORD="root_pwd" \
-    --network=zabbix-net \
-    --restart unless-stopped \
-    -d zabbix/zabbix-server-mysql:alpine-6.0-latest
-```
-
-### web interface
-
-not needed for backup/restore testing
-
-```bash
-docker run --name zabbix-web-nginx-mysql -t \
-    -p 8888:8080 \
-    -e DB_SERVER_HOST="mysql-server-test" \
-    -e MYSQL_USER="zabbix" \
-    -e MYSQL_PASSWORD="zabbix_pwd" \
-    -e ZBX_SERVER_HOST="zabbix-server-mysql" \
-    -e PHP_TZ="Europe/Riga" \
-    --network=zabbix-net \
-    --restart unless-stopped \
-    -d zabbix/zabbix-web-nginx-mysql:alpine-6.0-latest
-```
-
-## postgresql
-
-```bash
-docker network create zabbix-net
-
-docker run --name psql-server-test -t \
-    -p 5432:5432 \
-    -e POSTGRES_DB="zabbix" \
-    -e POSTGRES_USER="zabbix" \
-    -e POSTGRES_PASSWORD="zabbix_pwd" \
-    --network=zabbix-net \
-    -v psql-data22:/var/lib/postgresql/data \
-    --restart unless-stopped \
-    -d postgres:13-alpine
-
-docker run --name zabbix-server-pgsql -t \
-    -e DB_SERVER_HOST="psql-server-test" \
-    -e POSTGRES_USER="zabbix" \
-    -e POSTGRES_PASSWORD="zabbix_pwd" \
-    --network=zabbix-net \
-    --restart unless-stopped \
-    -d zabbix/zabbix-server-pgsql:alpine-6.0-latest
-```
-
-## postgresql + timescaledb
-
-```bash
-docker network create zabbix-net
-
-docker run --name timescaledb-server-test -t \
-    -p 5432:5432 \
-    -e POSTGRES_DB="zabbix" \
-    -e POSTGRES_USER="zabbix" \
-    -e POSTGRES_PASSWORD="zabbix_pwd" \
-    --network=zabbix-net \
-    -v tdb-data22:/var/lib/postgresql/data \
-    --restart unless-stopped \
-    -d timescale/timescaledb:latest-pg13
-
-docker run --name zabbix-server-pgsql -t \
-    -e DB_SERVER_HOST="timescaledb-server-test" \
-    -e POSTGRES_USER="zabbix" \
-    -e POSTGRES_PASSWORD="zabbix_pwd" \
-    --network=zabbix-net \
-    --restart unless-stopped \
-    -d zabbix/zabbix-server-pgsql:alpine-6.0-latest
-```
-
-
-# clean env
-
-```bash
-docker rm -f zabbix-server-mysql mysql-server-test zabbix-web-nginx-mysql
-docker rm -f zabbix-server-pgsql psql-server-test timescaledb-server-test zabbix-web-nginx-psql
-docker volume rm mysql-data22 psql-data22 tdb-data22
-docker network rm zabbix-net
-```
-
-# simple test commands
-
-| desc | cmd |
-|---|---|
-| mysql | ./zabbix-dump -H ... -p zabbix_pwd -Z |
-| mysql, stdout | ./zabbix-dump -H ... -p zabbix_pwd -Z -o - |
-| psql | ./zabbix-dump -H ... -t psql -p zabbix_pwd -Z |
-| psql, custom format | ./zabbix-dump -H ... -t psql -p zabbix_pwd -Z -C |
-
-# Labs: backup/restore test on every Zabbix version
+## Labs: backup/restore test on every Zabbix version
 
 Two containers, one per database engine, each holding one Zabbix database per version. No
 zabbix-server and no frontend are needed: the schema of each database is loaded from the
@@ -139,7 +22,7 @@ Each database is also seeded with a little runtime data, so a test has something
   `history_json`, `cep_window`, `cep_window_event`, `dpop_jti_cache`: schema-only tables, so
   they must come back empty.
 
-## Setup
+### Setup
 
 Requires rootful podman and openssl. Both scripts are idempotent: re-running them only adds what
 is missing.
@@ -178,7 +61,7 @@ Notes:
   extension is only created in the `*ts` databases. `pg-lab.sh` keeps the `timescaledb.sql` of
   each of them in `/zbx-lab/timescaledb/` inside the container, for the restore test.
 
-## Run the test
+### Run the test
 
 Both images already have everything `zabbix-dump` needs (bash, the dump/restore clients, awk,
 gzip), so the test runs inside the container. [`tests/check-restore.sh`](tests/check-restore.sh)
@@ -220,7 +103,28 @@ the target database first: the dump creates it itself.
 MySQL restores are much slower than PostgreSQL ones (minutes instead of seconds), because the
 dump has one `INSERT` per row.
 
-## Clean up
+### Connection options
+
+`check-restore.sh` connects through the local socket as a passwordless user. To exercise the
+TCP + password path and the dump to stdout, run `zabbix-dump` by hand in the same containers
+(after copying it there as above):
+
+```bash
+S=/opt/zbx-mcp-lab/secrets
+
+# MySQL over TCP with password, to a directory / to stdout
+sudo podman exec zbx-mysql bash /tmp/zabbix-dump -Z -H 127.0.0.1 -u zabbix -p "$(sudo cat $S/mysql-zabbix)" -d zabbix80 -o /tmp/t
+sudo podman exec zbx-mysql bash /tmp/zabbix-dump -Z -H 127.0.0.1 -u zabbix -p "$(sudo cat $S/mysql-zabbix)" -d zabbix80 -o - | tail
+
+# PostgreSQL over TCP with password, plain / custom format
+sudo podman exec zbx-pgtest bash /tmp/zabbix-dump -Z -t psql -H 127.0.0.1 -u zabbix -p "$(sudo cat $S/pgtest-zabbix)" -d zabbix80 -o /tmp/t
+sudo podman exec zbx-pgtest bash /tmp/zabbix-dump -Z -t psql -H 127.0.0.1 -u zabbix -p "$(sudo cat $S/pgtest-zabbix)" -d zabbix80 -C -o /tmp/t
+```
+
+Not covered by the labs: MariaDB (`IMAGE=` with a MariaDB image is untested) and a dump taken
+while a zabbix-server is writing to the database.
+
+### Clean up
 
 ```bash
 # restored copies and dumps only
@@ -230,8 +134,8 @@ done
 for db in zabbix50 zabbix60 zabbix64 zabbix70 zabbix74 zabbix80 zabbix70ts zabbix80ts; do
     sudo podman exec zbx-pgtest psql -U zabbix -d postgres -c "DROP DATABASE IF EXISTS ${db}_rst"
 done
-sudo podman exec zbx-mysql rm -rf /tmp/zbxbkp-test
-sudo podman exec zbx-pgtest rm -rf /tmp/zbxbkp-test
+sudo podman exec zbx-mysql rm -rf /tmp/zbxbkp-test /tmp/t
+sudo podman exec zbx-pgtest rm -rf /tmp/zbxbkp-test /tmp/t
 
 # the whole labs
 sudo podman rm -f zbx-mysql zbx-pgtest
