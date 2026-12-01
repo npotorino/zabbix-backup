@@ -298,6 +298,9 @@ Released under the [MIT License](LICENSE.txt).
 
 ## Version history
 
+**Unreleased**
+- FIX: last table of the list (`widget_field`) was ignored because of a missing trailing newline
+
 **0.9.14 (2026-09-16)**
 - ENH: Support for Zabbix 7.4
 - FIX: exclude `service_problem`/`service_problem_tag` data (orphaned FK to schema-only `problem`/`events`)
