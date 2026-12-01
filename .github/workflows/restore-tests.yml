@@ -26,7 +26,7 @@ jobs:
     env:
       DB: zabbix${{ matrix.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Create lab database
         run: sudo VERS=${{ matrix.version }} SECRETS="$RUNNER_TEMP/secrets" tests/mysql-lab.sh
@@ -41,7 +41,7 @@ jobs:
         if: failure()
         run: sudo podman cp zbx-mysql:/tmp/zbxbkp-test "$RUNNER_TEMP/zbxbkp-test" && sudo chmod -R a+rX "$RUNNER_TEMP/zbxbkp-test"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: mysql-${{ env.DB }}
@@ -58,7 +58,7 @@ jobs:
     env:
       DB: zabbix${{ matrix.db }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Create lab database
         id: lab
@@ -81,7 +81,7 @@ jobs:
         if: failure()
         run: sudo podman cp zbx-pgtest:/tmp/zbxbkp-test "$RUNNER_TEMP/zbxbkp-test" && sudo chmod -R a+rX "$RUNNER_TEMP/zbxbkp-test"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: postgresql-${{ env.DB }}
