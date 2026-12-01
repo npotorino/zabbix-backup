@@ -305,6 +305,7 @@ Released under the [MIT License](LICENSE.txt).
 - ENH: Support for Zabbix 8.0 (new data tables `history_json`, `cep_window`, `cep_window_event`,
   `dpop_jti_cache` are schema-only)
 - FIX: trigger PROBLEM state reset targets `trigger_rtdata` on Zabbix 8.0+
+- FIX: exclude `task_data`/`task_result` data (FK to schema-only `task` broke the restore on 6.4+)
 - FIX: last table of the list (`widget_field`) was ignored because of a missing trailing newline
 
 **0.9.14 (2026-09-16)**

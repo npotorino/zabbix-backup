@@ -953,10 +953,10 @@ task                       3.2.0    - 8.0.0     SCHEMAONLY
 task_acknowledge           3.4.0    - 8.0.0     SCHEMAONLY
 task_check_now             4.0.0    - 8.0.0     SCHEMAONLY
 task_close_problem         3.2.0    - 8.0.0     SCHEMAONLY
-task_data                  5.0.0    - 8.0.0
+task_data                  5.0.0    - 8.0.0     SCHEMAONLY
 task_remote_command        3.4.0    - 8.0.0     SCHEMAONLY
 task_remote_command_result 3.4.0    - 8.0.0     SCHEMAONLY
-task_result                5.0.0    - 8.0.0
+task_result                5.0.0    - 8.0.0     SCHEMAONLY
 timeperiods                1.7      - 8.0.0
 token                      5.4.0    - 8.0.0
 token_device               8.0.0    - 8.0.0
