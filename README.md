@@ -311,6 +311,7 @@ Released under the [MIT License](LICENSE.txt).
 - FIX: exclude `task_data`/`task_result` data (FK to schema-only `task` broke the restore on 6.4+)
 - FIX: last table of the list (`widget_field`) was ignored because of a missing trailing newline
 - FIX: use `command -v` instead of `which` to find the client binaries (missing on slim images)
+- FIX: MySQL: dump triggers after the data, so Zabbix 6.4+'s `changelog_*` triggers don't fire on every restored row
 
 **0.9.14 (2026-09-16)**
 - ENH: Support for Zabbix 7.4

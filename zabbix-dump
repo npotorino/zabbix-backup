@@ -561,15 +561,18 @@ TRIGGER_FIXUP_SQL="UPDATE ${TRIGGER_FIXUP_TABLE} SET value = 0, lastchange = 0, 
 [ "$QUIET" == "no" ] && echo "Starting table backups..."
 case $DBTYPE in
     mysql)
-        # dump schemas
-        DUMP_OPTS=(--opt --single-transaction --skip-lock-tables --no-data --routines)
+        # dump schemas. Triggers are dumped separately after the data (like pg_dump
+        # does): created up front, Zabbix 6.4+'s changelog_* triggers would fire on
+        # every restored row, flooding changelog and slowing the restore down.
+        IGNORE_UNKNOWN_OPTS=()
         if [ $HANDLE_UNKNOWN == "ignore" ]; then
             while read -r table; do
                 if elementIn "$table" "${UNKNOWN_TABLES[@]}"; then
-                    DUMP_OPTS+=(--ignore-table=$DBNAME.$table)
+                    IGNORE_UNKNOWN_OPTS+=(--ignore-table=$DBNAME.$table)
                 fi
             done <<<"$DB_TABLES"
         fi
+        DUMP_OPTS=(--opt --single-transaction --skip-lock-tables --no-data --routines --skip-triggers "${IGNORE_UNKNOWN_OPTS[@]}")
 
         if [ "$DUMPDIR" != "-" ]; then
             mysqldump "${DB_OPTS[@]}" "${DUMP_OPTS[@]}" $DBNAME > "$DUMPFILE" 2>$ERRORLOG
@@ -600,6 +603,17 @@ case $DBTYPE in
         fi;
 
         if [ $? -ne 0 ]; then echo $'\nERROR: Could not backup table data.\n' >&2; cat $ERRORLOG >&2; exit 1; fi
+
+        # dump triggers (see "dump schemas" above)
+        DUMP_OPTS=(--opt --single-transaction --skip-lock-tables --no-create-info --no-data --triggers "${IGNORE_UNKNOWN_OPTS[@]}")
+
+        if [ "$DUMPDIR" != "-" ]; then
+            mysqldump "${DB_OPTS[@]}" "${DUMP_OPTS[@]}" $DBNAME >> "$DUMPFILE" 2>$ERRORLOG
+        else
+            mysqldump "${DB_OPTS[@]}" "${DUMP_OPTS[@]}" $DBNAME 2>$ERRORLOG
+        fi;
+
+        if [ $? -ne 0 ]; then echo $'\nERROR: Could not backup triggers.\n' >&2; cat $ERRORLOG >&2; exit 1; fi
 
         # neutralize stale trigger PROBLEM state (see TRIGGER_FIXUP_SQL above)
         if [ "$RESET_TRIGGER_STATE" == "yes" ]; then
