@@ -147,7 +147,9 @@ last 7 generations:
 > ```sql
 > UPDATE triggers SET value = 0, lastchange = 0, error = '' WHERE value = 1;
 > ```
-> to the dump (on Zabbix 8.0+ the statement targets `trigger_rtdata` instead of `triggers`),
+> to the dump (on Zabbix 8.0+ the statement targets `trigger_rtdata` instead of `triggers`; on
+> PostgreSQL it is prefixed with `SET search_path TO "<schema>";`, because `pg_dump` empties the
+> search path and the `changelog_*` trigger functions fired by the update would otherwise fail),
 > so it takes effect as part of a normal restore (`mysql < dump.sql` /
 > `psql < dump.sql`) with no extra step required. Two caveats:
 > - This only works when the dump is restored as plain SQL. A PostgreSQL custom-format dump
@@ -305,6 +307,7 @@ Released under the [MIT License](LICENSE.txt).
 - ENH: Support for Zabbix 8.0 (new data tables `history_json`, `cep_window`, `cep_window_event`,
   `dpop_jti_cache` are schema-only)
 - FIX: trigger PROBLEM state reset targets `trigger_rtdata` on Zabbix 8.0+
+- FIX: trigger PROBLEM state reset failed on PostgreSQL (empty `search_path` in the dump)
 - FIX: exclude `task_data`/`task_result` data (FK to schema-only `task` broke the restore on 6.4+)
 - FIX: last table of the list (`widget_field`) was ignored because of a missing trailing newline
 

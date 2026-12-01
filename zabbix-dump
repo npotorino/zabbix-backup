@@ -551,6 +551,9 @@ i=0
 TRIGGER_FIXUP_TABLE="triggers"
 [[ "$DB_VER" =~ ^[0-9]+$ ]] && [ $(( 10#$DB_VER / 1000000 )) -ge 8 ] && TRIGGER_FIXUP_TABLE="trigger_rtdata"
 TRIGGER_FIXUP_SQL="UPDATE ${TRIGGER_FIXUP_TABLE} SET value = 0, lastchange = 0, error = '' WHERE value = 1;"
+# pg_dump empties search_path in the dump; restore it, otherwise neither the table
+# nor the changelog_* trigger functions fired by the UPDATE (6.4+) are found.
+[ "$DBTYPE" == "psql" ] && TRIGGER_FIXUP_SQL="SET search_path TO \"${DBSCHEMA}\"; ${TRIGGER_FIXUP_SQL}"
 
 # make folder if not std out
 [ "$DUMPDIR" != "-" ] && mkdir -p "${DUMPDIR}"
