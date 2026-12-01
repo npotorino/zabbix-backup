@@ -422,7 +422,7 @@ elementIn () {
     return 1
 }
 check_binary() {
-    if ! which $1 > /dev/null; then
+    if ! command -v "$1" > /dev/null; then
         echo "Executable '$1' not found." >&2
         case $1 in
             mysql)
