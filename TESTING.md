@@ -104,6 +104,15 @@ The dump has one `INSERT` per row, so MySQL restores are I/O bound: `mysql-lab.s
 `innodb_flush_log_at_trx_commit` and the doublewrite buffer (test data, durability not needed),
 which brings a restore from minutes down to 10–40 seconds.
 
+### GitHub Actions
+
+[`.github/workflows/restore-tests.yml`](.github/workflows/restore-tests.yml) runs the same test on
+pull requests to `master` that touch `zabbix-dump`, `tests/` or the workflow itself, and on
+demand (`workflow_dispatch`): one job per MySQL version and per PostgreSQL database (plain and
+custom format), in parallel. Each job creates only its own database with the lab scripts
+(`VERS`/`TSVERS`, secrets in `$RUNNER_TEMP`); on failure the dumps and logs are uploaded as an
+artifact.
+
 ### Connection options
 
 `check-restore.sh` connects through the local socket as a passwordless user. To exercise the
