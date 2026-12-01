@@ -36,7 +36,7 @@ if ! podman container exists "$C"; then
     "$IMAGE" \
     --character-set-server=utf8mb4 --collation-server=utf8mb4_bin \
     --log-bin-trust-function-creators=1 --skip-log-bin \
-    --innodb-buffer-pool-size=256M
+    --innodb-buffer-pool-size=256M --innodb-doublewrite=OFF
 fi
 
 # root credentials for clients exec'd in the container (also used by the tests)
@@ -47,6 +47,11 @@ password=$ROOTPW
 EOF
 until podman exec "$C" mysql -e 'select 1' >/dev/null 2>&1; do sleep 2; done
 sql(){ podman exec -i "$C" mysql -N -B "$@"; }
+
+# Test data, durability not needed: don't flush the redo log at every commit. The dump
+# has one INSERT per row (autocommit), so this is what makes a restore take seconds
+# instead of minutes. Dynamic, so it also applies to an existing container.
+sql -e "SET PERSIST innodb_flush_log_at_trx_commit = 0"
 
 sql <<EOF
 CREATE USER IF NOT EXISTS 'zabbix'@'%' IDENTIFIED BY '$PW';

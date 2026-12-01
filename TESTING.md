@@ -100,8 +100,9 @@ Each run ends with `RESULT <db>: PASS` or `FAIL` (exit code 1); dumps and logs a
 The PostgreSQL restore runs with `ON_ERROR_STOP`, so the test drops the empty `public` schema of
 the target database first: the dump creates it itself.
 
-MySQL restores are much slower than PostgreSQL ones (minutes instead of seconds), because the
-dump has one `INSERT` per row.
+The dump has one `INSERT` per row, so MySQL restores are I/O bound: `mysql-lab.sh` turns off
+`innodb_flush_log_at_trx_commit` and the doublewrite buffer (test data, durability not needed),
+which brings a restore from minutes down to 10–40 seconds.
 
 ### Connection options
 
