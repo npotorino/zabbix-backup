@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-VERSION=0.9.14
+VERSION=0.9.15
 #
 # NAME
 #     zabbix-dump - Configuration Backup for Zabbix' MySQL or PostgreSQL data

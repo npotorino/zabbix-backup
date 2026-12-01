@@ -303,7 +303,7 @@ Released under the [MIT License](LICENSE.txt).
 
 ## Version history
 
-**Unreleased**
+**0.9.15 (2026-12-01)**
 - ENH: Support for Zabbix 8.0 (new data tables `history_json`, `cep_window`, `cep_window_event`,
   `dpop_jti_cache` are schema-only)
 - FIX: trigger PROBLEM state reset targets `trigger_rtdata` on Zabbix 8.0+
