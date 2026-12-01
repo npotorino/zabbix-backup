@@ -3,7 +3,7 @@
 [![CI](https://github.com/npotorino/zabbix-backup/actions/workflows/main.yml/badge.svg)](https://github.com/npotorino/zabbix-backup/actions/workflows/main.yml)
 
 `zabbix-dump` is a single Bash script that backs up a [Zabbix](http://www.zabbix.com/) MySQL or
-PostgreSQL database, covering every Zabbix version from 1.3.1 up to 7.4.
+PostgreSQL database, covering every Zabbix version from 1.3.1 up to 8.0.
 
 Instead of dumping the whole database (which for a busy Zabbix instance can mean gigabytes of
 history/trends data), it dumps a **configuration-only** backup: small "configuration" tables
@@ -299,6 +299,8 @@ Released under the [MIT License](LICENSE.txt).
 ## Version history
 
 **Unreleased**
+- ENH: Support for Zabbix 8.0 (new data tables `history_json`, `cep_window`, `cep_window_event`,
+  `dpop_jti_cache` are schema-only)
 - FIX: last table of the list (`widget_field`) was ignored because of a missing trailing newline
 
 **0.9.14 (2026-09-16)**
