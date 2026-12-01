@@ -543,11 +543,14 @@ DUMPFILE="$DUMPDIR/$DUMPFILEBASE"
 PROCESSED_SCHEMAONLY_TABLES=()
 i=0
 
-# triggers.value/lastchange/error reflect PROBLEM state, but problem/events data
+# triggers.value/lastchange/error (trigger_rtdata on 8.0+) reflect PROBLEM state, but problem/events data
 # (which would justify that state) is excluded from the dump. Left as-is, a trigger
 # restored with value=1 has no matching problem row, which can prevent zabbix-server
 # from re-firing a notification for a trigger that is genuinely still down.
-TRIGGER_FIXUP_SQL="UPDATE triggers SET value = 0, lastchange = 0, error = '' WHERE value = 1;"
+# Zabbix 8.0 moved these runtime columns from triggers to trigger_rtdata.
+TRIGGER_FIXUP_TABLE="triggers"
+[[ "$DB_VER" =~ ^[0-9]+$ ]] && [ $(( 10#$DB_VER / 1000000 )) -ge 8 ] && TRIGGER_FIXUP_TABLE="trigger_rtdata"
+TRIGGER_FIXUP_SQL="UPDATE ${TRIGGER_FIXUP_TABLE} SET value = 0, lastchange = 0, error = '' WHERE value = 1;"
 
 # make folder if not std out
 [ "$DUMPDIR" != "-" ] && mkdir -p "${DUMPDIR}"

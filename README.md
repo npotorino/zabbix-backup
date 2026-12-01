@@ -138,7 +138,8 @@ last 7 generations:
 > re-validating foreign keys that a plain, single-pass SQL restore may check as part of applying
 > post-data constraints.
 
-> **Note on trigger state:** `triggers.value` (0 = OK, 1 = PROBLEM) is configuration data, so it
+> **Note on trigger state:** `triggers.value` (0 = OK, 1 = PROBLEM; `trigger_rtdata.value` since
+> Zabbix 8.0) is backed up with the configuration, so it
 > *is* restored — but since `problem`/`events` data isn't, a trigger that was in the PROBLEM state
 > at backup time comes back with no matching row in `problem` to justify it, and `zabbix-server`
 > treats that value as "no change" on startup, so it may never re-fire a notification for a
@@ -146,7 +147,8 @@ last 7 generations:
 > ```sql
 > UPDATE triggers SET value = 0, lastchange = 0, error = '' WHERE value = 1;
 > ```
-> to the dump, so it takes effect as part of a normal restore (`mysql < dump.sql` /
+> to the dump (on Zabbix 8.0+ the statement targets `trigger_rtdata` instead of `triggers`),
+> so it takes effect as part of a normal restore (`mysql < dump.sql` /
 > `psql < dump.sql`) with no extra step required. Two caveats:
 > - This only works when the dump is restored as plain SQL. A PostgreSQL custom-format dump
 >   (`-C`) is a binary archive restored with `pg_restore`, which can't have SQL appended to it —
@@ -163,6 +165,7 @@ last 7 generations:
 >    WHERE value = 1
 >      AND triggerid NOT IN (SELECT objectid FROM problem WHERE r_eventid IS NULL);
 >   ```
+>   (on Zabbix 8.0+ run it against `trigger_rtdata` instead of `triggers`).
 
 #### MySQL
 
@@ -301,6 +304,7 @@ Released under the [MIT License](LICENSE.txt).
 **Unreleased**
 - ENH: Support for Zabbix 8.0 (new data tables `history_json`, `cep_window`, `cep_window_event`,
   `dpop_jti_cache` are schema-only)
+- FIX: trigger PROBLEM state reset targets `trigger_rtdata` on Zabbix 8.0+
 - FIX: last table of the list (`widget_field`) was ignored because of a missing trailing newline
 
 **0.9.14 (2026-09-16)**
