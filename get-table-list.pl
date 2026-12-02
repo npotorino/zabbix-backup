@@ -5,12 +5,19 @@
 # SYNOPSIS
 #     This is mainly a helper script for developing the backup script.
 #
-#     It connects to svn://svn.zabbix.com (using Subversion client "svn") and
-#     fetches the schema definitions of all tagged Zabbix versions beginning
-#     from 1.3.1 (this takes a while).
+#     It queries the tags of the Zabbix Git repository (using "git" and "curl")
+#     and fetches the schema definitions of all tagged Zabbix versions
+#     beginning from 1.3.1 (this takes a while).
 #
 #     It then prints out a list of all tables together with the first and last
 #     Zabbix version where they were used.
+#
+#     get-table-list.pl [--update]
+#
+#     --update  Also rewrite the __DATA__ section of ./zabbix-dump with the new
+#               list. The SCHEMAONLY flag of known tables is kept; new tables
+#               are added WITHOUT it (full backup) and reported on STDOUT as
+#               "NEW_TABLE <name>" lines, so they can be classified by hand.
 #
 # HISTORY
 #     v0.1 - 2014-09-19 First version
@@ -21,14 +28,18 @@ use strict;
 use warnings;
 
 use version;
+use Getopt::Long;
+
+my $UPDATE = 0;
+GetOptions('update' => \$UPDATE) or die "Usage: $0 [--update]\n";
 
 my $REPO = 'https://git.zabbix.com/scm/zbx/zabbix.git';
 my $REPO_WEB = 'https://git.zabbix.com/projects/ZBX/repos/zabbix/raw';
 
 sub stop {
 	my ($msg) = @_;
-	print "ERROR: $msg\n";
-	exit;
+	print STDERR "ERROR: $msg\n";
+	exit 1;
 }
 
 # sort version numbers correctly
@@ -114,6 +125,8 @@ my $tabinfo_old = get_old_tabinfo(); # old data from zabbix_dump
 my $tags = get_taglist();
 my $tabinfo = {}; # for each table, create a list of Zabbix versions that know it
 
+my %schema_missing; # tags without schema (e.g. network errors)
+
 print "Reading table schemas...\n";
 
 # Loop over tags and read table schema
@@ -128,7 +141,7 @@ for my $tag (sort { cmpver($a,$b) } keys %$tags) {
 		# file list:
 		#	100644 blob 1f0a05eb826dfcdb26f9429ad30c720454374ca1	data.tmpl
 		#	100644 blob b98b5eecc62731508c09d9e76d7aed9d4eb201f2	schema.tmpl
-		my @files_raw = `curl -s $REPO_WEB/create/$sub?at=refs%2Ftags%2F$tag`;
+		my @files_raw = `curl -sf $REPO_WEB/create/$sub?at=refs%2Ftags%2F$tag`;
 		next unless @files_raw; # directory not found?
 		chomp @files_raw; # remove trailing newline
 		my @files = map { /^ \d+ \s+ \w+ \s+ \w+ \s+ (.*) $/x; $1 } @files_raw;
@@ -139,10 +152,11 @@ for my $tag (sort { cmpver($a,$b) } keys %$tags) {
 	}
 	if (!$schema) {
 		print "\nNo schema found in tag $tag\n";
+		$schema_missing{$tag} = 1;
 		next;
 	}
 	print " Processing ($schema)... ";
-	my @table = `curl -s $REPO_WEB/create/$subdir/$schema?at=refs%2Ftags%2F$tag`;
+	my @table = `curl -sf $REPO_WEB/create/$subdir/$schema?at=refs%2Ftags%2F$tag`;
 	for (@table) {
 		chomp;
 		next unless m/^TABLE/;
@@ -165,3 +179,49 @@ for my $tab (sort keys %$tabinfo) {
 		: '  <-- NEW TABLE! Only store schema?';
 	printf "%-26s %-8s - %-8s%s\n", $tab, $tabinfo->{$tab}->[0], $tabinfo->{$tab}->[-1], $mode;
 }
+
+exit 0 unless $UPDATE;
+
+#
+# Update __DATA__ section of zabbix-dump
+#
+my ($newest_tag) = sort { cmpver($b,$a) } keys %$tags;
+stop("Could not read the schema of the newest tag $newest_tag, not updating zabbix-dump")
+	if $schema_missing{$newest_tag};
+stop("Suspiciously few tables found (" . scalar(keys %$tabinfo) . "), not updating zabbix-dump")
+	if scalar(keys %$tabinfo) < 100;
+
+my %lines;
+# keep tables that are only known to zabbix-dump (should not happen)
+for my $tab (keys %$tabinfo_old) {
+	my $o = $tabinfo_old->{$tab};
+	$lines{$tab} = [ $o->{from}, $o->{to}, $o->{schema_only} ];
+}
+my @new_tables;
+for my $tab (keys %$tabinfo) {
+	my $old = $tabinfo_old->{$tab};
+	push @new_tables, $tab unless $old;
+	$lines{$tab} = [ $tabinfo->{$tab}->[0], $tabinfo->{$tab}->[-1], $old ? $old->{schema_only} : 0 ];
+}
+
+open my $in, '<', './zabbix-dump' or stop("Couldn't read 'zabbix-dump': $!");
+my $head = '';
+while (<$in>) { $head .= $_; last if /^__DATA__$/ }
+close $in;
+
+my $data = '';
+for my $tab (sort keys %lines) {
+	my ($from, $to, $schema_only) = @{$lines{$tab}};
+	my $line = sprintf("%-26s %-8s - %-8s%s", $tab, $from, $to, $schema_only ? '  SCHEMAONLY' : '');
+	$line =~ s/\s+$//;
+	$data .= "$line\n";
+}
+
+open my $out, '>', './zabbix-dump.tmp' or stop("Couldn't write 'zabbix-dump.tmp': $!");
+print $out $head, $data;
+close $out or stop("Couldn't write 'zabbix-dump.tmp': $!");
+chmod((stat './zabbix-dump')[2] & 07777, './zabbix-dump.tmp');
+rename './zabbix-dump.tmp', './zabbix-dump' or stop("Couldn't replace 'zabbix-dump': $!");
+
+print "\nUpdated __DATA__ section of zabbix-dump (newest tag: $newest_tag)\n";
+print "NEW_TABLE $_\n" for sort @new_tables;

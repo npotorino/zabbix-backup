@@ -1,0 +1,124 @@
+name: Update table list
+
+# Checks daily for a new stable Zabbix release (tag on git.zabbix.com, the same
+# source get-table-list.pl reads) and, if there is one, regenerates the
+# __DATA__ section of zabbix-dump and opens/updates a pull request.
+# New tables are added WITHOUT "SCHEMAONLY" and must be classified by hand.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Regenerate even if no new Zabbix release is found
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-table-list
+  cancel-in-progress: false
+
+env:
+  ZBX_REPO: https://git.zabbix.com/scm/zbx/zabbix.git
+  BRANCH: auto/update-table-list
+  # "true": open a PR only when new tables appear (not for a mere version bump)
+  REQUIRE_NEW_TABLES: "false"
+
+jobs:
+  update:
+    name: Update table list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A PAT/App token lets the PR trigger the CI workflows; pushes and
+          # PRs made with GITHUB_TOKEN do not start other workflows.
+          token: ${{ secrets.TABLE_LIST_TOKEN || github.token }}
+
+      - name: Check for a new Zabbix release
+        id: check
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          latest=$(git ls-remote -t --refs "$ZBX_REPO" \
+            | sed -nE 's#.*refs/tags/([0-9]+\.[0-9]+(\.[0-9]+)?)$#\1#p' | sort -V | tail -n1)
+          if [ -z "$latest" ]; then echo "::error::Could not read tags from $ZBX_REPO"; exit 1; fi
+
+          last_use() { sed '0,/^__DATA__$/d' | awk '{print $4}' | sort -V | tail -n1; }
+          known=$(last_use < zabbix-dump)
+          pending=""
+          if git fetch -q --depth=1 origin "$BRANCH" 2>/dev/null; then
+            pending=$(git show FETCH_HEAD:zabbix-dump | last_use)
+          fi
+          echo "Latest Zabbix release: $latest, master: $known, pending PR branch: ${pending:-none}"
+
+          newer=$(printf '%s\n%s\n' "$known" "$latest" | sort -V | tail -n1)
+          run=false
+          if [ "$FORCE" = "true" ]; then
+            run=true
+          elif [ "$latest" != "$known" ] && [ "$newer" = "$latest" ] && [ "$pending" != "$latest" ]; then
+            run=true
+          fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "run=$run"       >> "$GITHUB_OUTPUT"
+
+      - name: Regenerate table list
+        if: steps.check.outputs.run == 'true'
+        id: regen
+        run: |
+          perl get-table-list.pl --update | tee "$RUNNER_TEMP/table-list.log"
+          new_tables=$(sed -n 's/^NEW_TABLE //p' "$RUNNER_TEMP/table-list.log" | tr '\n' ' ')
+          echo "new_tables=$new_tables" >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- zabbix-dump; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$REQUIRE_NEW_TABLES" = "true" ] && [ -z "$new_tables" ]; then
+            echo "Only version ranges changed and REQUIRE_NEW_TABLES=true: no PR."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update pull request
+        if: steps.regen.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.TABLE_LIST_TOKEN || github.token }}
+          LATEST: ${{ steps.check.outputs.latest }}
+          NEW_TABLES: ${{ steps.regen.outputs.new_tables }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -m "zabbix-dump: update table list for Zabbix $LATEST" -- zabbix-dump
+          git push --force origin "$BRANCH"
+
+          title="zabbix-dump: update table list for Zabbix $LATEST"
+          {
+            echo "Table list regenerated with \`get-table-list.pl --update\` (newest Zabbix tag: \`$LATEST\`)."
+            echo
+            if [ -n "$NEW_TABLES" ]; then
+              title="$title (new tables to classify)"
+              echo "### New tables"
+              echo
+              echo "They were added **without** \`SCHEMAONLY\` (full data backup)."
+              echo "Add \`SCHEMAONLY\` to the ones holding mass data before merging:"
+              echo
+              for t in $NEW_TABLES; do echo "- [ ] \`$t\`"; done
+              echo
+            fi
+            echo "### Checklist (see RELEASE.md)"
+            echo
+            echo "- [ ] New Zabbix major version covered by the labs in \`tests/\` and the workflow matrix"
+            echo "- [ ] Release commit: bump \`VERSION=\` and update the version history in README.md"
+          } > "$RUNNER_TEMP/pr-body.md"
+
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
+          else
+            gh pr create --base master --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
+          fi
