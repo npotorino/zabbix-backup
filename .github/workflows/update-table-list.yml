@@ -6,7 +6,7 @@ name: Update table list
 # New tables are added WITHOUT "SCHEMAONLY" and must be classified by hand.
 on:
   schedule:
-    - cron: "17 5 * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       force:
