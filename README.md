@@ -290,8 +290,10 @@ pg_restore --use-list=zabbix_cfg_localhost_20200730-1810_db-psql-5.0.1.sql.toc \
 ## Development
 
 - The full table list is generated with the included [`get-table-list.pl`](get-table-list.pl)
-  helper, which walks tagged Zabbix releases to find every table's version range. New releases
-  still need a human pass to flag any new/changed table as `SCHEMAONLY` where appropriate.
+  helper, which walks tagged Zabbix releases to find every table's version range. By default it
+  reads only the tags created after the newest version already listed in `zabbix-dump`
+  (`--full` rereads all of them). New releases still need a human pass to flag any new/changed
+  table as `SCHEMAONLY` where appropriate.
 - See [`TESTING.md`](TESTING.md) for the MySQL/PostgreSQL labs ([`tests/`](tests/)) that check a
   backup/restore round trip on every supported Zabbix version, TimescaleDB included.
 - Pull requests are checked by [ShellCheck](https://www.shellcheck.net/) via GitHub Actions

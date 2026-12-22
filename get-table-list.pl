@@ -5,19 +5,29 @@
 # SYNOPSIS
 #     This is mainly a helper script for developing the backup script.
 #
-#     It queries the tags of the Zabbix Git repository (using "git" and "curl")
-#     and fetches the schema definitions of all tagged Zabbix versions
-#     beginning from 1.3.1 (this takes a while).
+#     It queries the tags of the Zabbix Git repository (using "git" and "curl"),
+#     fetches the schema definitions of tagged Zabbix versions and prints out a
+#     list of all tables together with the first and last Zabbix version where
+#     they were used.
 #
-#     It then prints out a list of all tables together with the first and last
-#     Zabbix version where they were used.
+#     By default only the stable tags created after the newest version known in
+#     the __DATA__ section of ./zabbix-dump are read (incremental mode): their
+#     tables are merged into the known list. The tags are listed in
+#     chronological order (date of the tagged commit) through the Bitbucket
+#     REST API of git.zabbix.com, so maintenance releases of older branches
+#     published after the newest known version are read too.
+#     If the newest known version cannot be found in that list, all tags are
+#     read, as with --full.
 #
-#     get-table-list.pl [--update]
+#     get-table-list.pl [--update] [--full]
 #
 #     --update  Also rewrite the __DATA__ section of ./zabbix-dump with the new
 #               list. The SCHEMAONLY flag of known tables is kept; new tables
 #               are added WITHOUT it (full backup) and reported on STDOUT as
 #               "NEW_TABLE <name>" lines, so they can be classified by hand.
+#     --full    Read all tagged Zabbix versions beginning from 1.3.1 instead of
+#               only the new ones (this takes a while). Version ranges are
+#               rebuilt from scratch; tables only known to zabbix-dump are kept.
 #
 # HISTORY
 #     v0.1 - 2014-09-19 First version
@@ -29,12 +39,18 @@ use warnings;
 
 use version;
 use Getopt::Long;
+use JSON::PP;
 
 my $UPDATE = 0;
-GetOptions('update' => \$UPDATE) or die "Usage: $0 [--update]\n";
+my $FULL = 0;
+GetOptions('update' => \$UPDATE, 'full' => \$FULL) or die "Usage: $0 [--update] [--full]\n";
 
 my $REPO = 'https://git.zabbix.com/scm/zbx/zabbix.git';
 my $REPO_WEB = 'https://git.zabbix.com/projects/ZBX/repos/zabbix/raw';
+my $REPO_API = 'https://git.zabbix.com/rest/api/1.0/projects/ZBX/repos/zabbix';
+
+# stable release tags only: skip release candidates, betas and tags like "zabicom-xxx"
+my $STABLE_TAG = qr{^ \d+ \. \d+ ( \. \d+ )? $}x;
 
 sub stop {
 	my ($msg) = @_;
@@ -83,7 +99,7 @@ sub get_taglist {
 	# remove trailing newline
 	chomp @tags_raw;
 	# skip release candidates, betas and tags like "zabicom-xxx"
-	@tags_raw = grep { m{ refs/tags/ \d+ \. \d+ ( \. \d+ )? $}x } @tags_raw;
+	@tags_raw = grep { m{ refs/tags/ (.*) $}x and $1 =~ $STABLE_TAG } @tags_raw;
 
 	# Create HashRef:
 	#   1.0 => 7f6b20903537b9bbf72fe2b75ab7fac557856aad
@@ -91,6 +107,39 @@ sub get_taglist {
 	return {
 		map { m{^ (\w+) \s+ refs/tags/ (.*) $}x; $2 => $1 } @tags_raw
 	};
+}
+
+# Get the stable tags created after $known (newest first), in the order of the
+# Bitbucket REST API (orderBy=MODIFICATION: date of the tagged commit).
+# Returns undef if $known is not found or the API cannot be read.
+sub get_tags_since {
+	my ($known) = @_;
+	print "Querying tags created after $known from $REPO_API...\n";
+
+	my @new;
+	my $start = 0;
+	for my $page (1..50) {
+		my $raw = `curl -sf '$REPO_API/tags?orderBy=MODIFICATION&limit=100&start=$start'`;
+		if ($? != 0 or !$raw) {
+			print "Could not read the tag list from the REST API\n";
+			return undef;
+		}
+		my $res = eval { decode_json($raw) };
+		if (!$res or ref $res->{values} ne 'ARRAY') {
+			print "Unexpected answer from the REST API\n";
+			return undef;
+		}
+		for my $t (@{$res->{values}}) {
+			my $tag = $t->{displayId} // '';
+			next unless $tag =~ $STABLE_TAG;
+			return \@new if $tag eq $known;
+			push @new, $tag;
+		}
+		last if $res->{isLastPage} or !defined $res->{nextPageStart};
+		$start = $res->{nextPageStart};
+	}
+	print "Tag $known not found in the REST API tag list\n";
+	return undef;
 }
 
 # Read old table informations from zabbix-dump
@@ -123,14 +172,35 @@ sub get_old_tabinfo {
 my $tabinfo_old = get_old_tabinfo(); # old data from zabbix_dump
 
 my $tags = get_taglist();
+my ($newest_tag) = sort { cmpver($b,$a) } keys %$tags;
+stop("No stable tags found in $REPO") unless $newest_tag;
+
+# newest Zabbix version known to zabbix-dump
+my ($known) = sort { cmpver($b,$a) } map { $_->{to} } values %$tabinfo_old;
+
+my @scan; # tags to read
+if (!$FULL) {
+	my $new = $known ? get_tags_since($known) : undef;
+	if ($new) {
+		@scan = @$new;
+		print "Incremental mode: newest known version $known, new tags: "
+			. (@scan ? join(' ', sort { cmpver($a,$b) } @scan) : 'none') . "\n";
+	} else {
+		print "Falling back to a full scan\n";
+		$FULL = 1;
+	}
+}
+@scan = keys %$tags if $FULL;
+
 my $tabinfo = {}; # for each table, create a list of Zabbix versions that know it
+my %tables_in; # tag => number of tables found
 
 my %schema_missing; # tags without schema (e.g. network errors)
 
 print "Reading table schemas...\n";
 
 # Loop over tags and read table schema
-for my $tag (sort { cmpver($a,$b) } keys %$tags) {
+for my $tag (sort { cmpver($a,$b) } @scan) {
 	next if cmpver($tag, "1.3.1") < 0; # before Zabbix 1.3.1, schema was stored as pure SQL
 
 	my ($schema, $subdir);
@@ -163,8 +233,31 @@ for my $tag (sort { cmpver($a,$b) } keys %$tags) {
 		my (undef, $table) = split /\|/;
 		$tabinfo->{$table} //= [];
 		push @{$tabinfo->{$table}}, $tag;
+		$tables_in{$tag}++;
 	}
 	print " Done\n";
+}
+
+#
+# Merge with the list of zabbix-dump
+#
+my %lines; # table => [ first use, last use, schema only ]
+my @new_tables;
+# keep tables that are only known to zabbix-dump (dropped tables in incremental
+# mode; should not happen in full mode)
+for my $tab (keys %$tabinfo_old) {
+	my $o = $tabinfo_old->{$tab};
+	$lines{$tab} = [ $o->{from}, $o->{to}, $o->{schema_only} ];
+}
+for my $tab (keys %$tabinfo) {
+	my $old = $tabinfo_old->{$tab};
+	my ($from, $to) = ($tabinfo->{$tab}->[0], $tabinfo->{$tab}->[-1]);
+	if ($old and !$FULL) {
+		$from = $old->{from} if cmpver($old->{from}, $from) < 0;
+		$to   = $old->{to}   if cmpver($old->{to},   $to)   > 0;
+	}
+	push @new_tables, $tab unless $old;
+	$lines{$tab} = [ $from, $to, $old ? $old->{schema_only} : 0 ];
 }
 
 #
@@ -173,11 +266,12 @@ for my $tag (sort { cmpver($a,$b) } keys %$tags) {
 print "\n\n";
 print "TABLE                      FIRST USE  LAST USE  MODE\n";
 print "----------------------------------------------------\n";
-for my $tab (sort keys %$tabinfo) {
-	my $mode = $tabinfo_old->{$tab}
-		? ($tabinfo_old->{$tab}->{schema_only} ? '  SCHEMAONLY' : '')
-		: '  <-- NEW TABLE! Only store schema?';
-	printf "%-26s %-8s - %-8s%s\n", $tab, $tabinfo->{$tab}->[0], $tabinfo->{$tab}->[-1], $mode;
+my %is_new = map { $_ => 1 } @new_tables;
+for my $tab (sort keys %lines) {
+	my ($from, $to, $schema_only) = @{$lines{$tab}};
+	my $mode = $is_new{$tab} ? '  <-- NEW TABLE! Only store schema?'
+		: $schema_only ? '  SCHEMAONLY' : '';
+	printf "%-26s %-8s - %-8s%s\n", $tab, $from, $to, $mode;
 }
 
 exit 0 unless $UPDATE;
@@ -185,24 +279,18 @@ exit 0 unless $UPDATE;
 #
 # Update __DATA__ section of zabbix-dump
 #
-my ($newest_tag) = sort { cmpver($b,$a) } keys %$tags;
+my @missing = sort { cmpver($a,$b) } keys %schema_missing;
+stop("Could not read the schema of tag(s) @missing, not updating zabbix-dump")
+	if @missing and !$FULL;
 stop("Could not read the schema of the newest tag $newest_tag, not updating zabbix-dump")
 	if $schema_missing{$newest_tag};
-stop("Suspiciously few tables found (" . scalar(keys %$tabinfo) . "), not updating zabbix-dump")
-	if scalar(keys %$tabinfo) < 100;
-
-my %lines;
-# keep tables that are only known to zabbix-dump (should not happen)
-for my $tab (keys %$tabinfo_old) {
-	my $o = $tabinfo_old->{$tab};
-	$lines{$tab} = [ $o->{from}, $o->{to}, $o->{schema_only} ];
+# new tags are recent releases: each must have a plausible schema
+for my $tag ($FULL ? () : @scan) {
+	stop("Suspiciously few tables found in tag $tag ($tables_in{$tag}), not updating zabbix-dump")
+		if ($tables_in{$tag} // 0) < 100;
 }
-my @new_tables;
-for my $tab (keys %$tabinfo) {
-	my $old = $tabinfo_old->{$tab};
-	push @new_tables, $tab unless $old;
-	$lines{$tab} = [ $tabinfo->{$tab}->[0], $tabinfo->{$tab}->[-1], $old ? $old->{schema_only} : 0 ];
-}
+stop("Suspiciously few tables found (" . scalar(keys %lines) . "), not updating zabbix-dump")
+	if scalar(keys %lines) < 100;
 
 open my $in, '<', './zabbix-dump' or stop("Couldn't read 'zabbix-dump': $!");
 my $head = '';
@@ -223,5 +311,6 @@ close $out or stop("Couldn't write 'zabbix-dump.tmp': $!");
 chmod((stat './zabbix-dump')[2] & 07777, './zabbix-dump.tmp');
 rename './zabbix-dump.tmp', './zabbix-dump' or stop("Couldn't replace 'zabbix-dump': $!");
 
-print "\nUpdated __DATA__ section of zabbix-dump (newest tag: $newest_tag)\n";
+print "\nUpdated __DATA__ section of zabbix-dump (newest tag: $newest_tag, "
+	. ($FULL ? "full scan" : "incremental since $known") . ")\n";
 print "NEW_TABLE $_\n" for sort @new_tables;
