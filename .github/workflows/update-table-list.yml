@@ -3,6 +3,8 @@ name: Update table list
 # Checks daily for a new stable Zabbix release (tag on git.zabbix.com, the same
 # source get-table-list.pl reads) and, if there is one, regenerates the
 # __DATA__ section of zabbix-dump and opens/updates a pull request.
+# get-table-list.pl reads only the tags created after the newest version known
+# to zabbix-dump; the "full" input rereads all tags (about 15 minutes).
 # New tables are added WITHOUT "SCHEMAONLY" and must be classified by hand.
 on:
   schedule:
@@ -11,6 +13,10 @@ on:
     inputs:
       force:
         description: Regenerate even if no new Zabbix release is found
+        type: boolean
+        default: false
+      full:
+        description: Reread all Zabbix tags (slow) instead of only the new ones; implies force
         type: boolean
         default: false
 
@@ -43,7 +49,7 @@ jobs:
       - name: Check for a new Zabbix release
         id: check
         env:
-          FORCE: ${{ inputs.force }}
+          FORCE: ${{ inputs.force || inputs.full }}
         run: |
           latest=$(git ls-remote -t --refs "$ZBX_REPO" \
             | sed -nE 's#.*refs/tags/([0-9]+\.[0-9]+(\.[0-9]+)?)$#\1#p' | sort -V | tail -n1)
@@ -70,8 +76,13 @@ jobs:
       - name: Regenerate table list
         if: steps.check.outputs.run == 'true'
         id: regen
+        env:
+          FULL: ${{ inputs.full }}
         run: |
-          perl get-table-list.pl --update | tee "$RUNNER_TEMP/table-list.log"
+          set -o pipefail
+          opts=(--update)
+          [ "$FULL" = "true" ] && opts+=(--full)
+          perl get-table-list.pl "${opts[@]}" | tee "$RUNNER_TEMP/table-list.log"
           new_tables=$(sed -n 's/^NEW_TABLE //p' "$RUNNER_TEMP/table-list.log" | tr '\n' ' ')
           echo "new_tables=$new_tables" >> "$GITHUB_OUTPUT"
           if git diff --quiet -- zabbix-dump; then
